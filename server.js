@@ -1,7 +1,8 @@
 // American Venom VR: serves the game and relays multiplayer positions. No packages needed.
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
-const PUB = path.join(__dirname, 'public'), PORT = process.env.PORT || 3000, MAX_PLAYERS = 20;
-const MIME = { '.html': 'text/html; charset=utf-8', '.glb': 'model/gltf-binary', '.js': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.json': 'application/json' };
+// Use the public folder if it is there; otherwise use the folder next to this file (in case the upload lost the folder).
+const PUB = fs.existsSync(path.join(__dirname, 'public', 'index.html')) ? path.join(__dirname, 'public') : __dirname, PORT = process.env.PORT || 3000, MAX_PLAYERS = 20;
+const MIME = { '.html': 'text/html; charset=utf-8', '.glb': 'model/gltf-binary', '.png': 'image/png', '.jpg': 'image/jpeg' };
 
 const server = http.createServer((req, res) => {
   let p;
@@ -10,6 +11,7 @@ const server = http.createServer((req, res) => {
   if (p.endsWith('/')) p += 'index.html';
   const f = path.join(PUB, path.normalize(p));
   if (!f.startsWith(PUB)) { res.writeHead(403); return res.end(); }
+  if (!MIME[path.extname(f)]) { res.writeHead(404); return res.end('Not found'); } // only game files, never server code
   fs.readFile(f, (e, d) => {
     if (e) { res.writeHead(404); return res.end('Not found'); }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'public, max-age=300' });
