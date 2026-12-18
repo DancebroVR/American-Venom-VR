@@ -848,7 +848,18 @@ function connectWS(){return new Promise(res=>{
 
 /* ---------- shared world: gorillas, duels, drinks, windows, bottles ---------- */
 let duel=false,hp=100,dead=false,kills=0,deaths=0,lastFoe=null,lastHurt=0,mT=0;
-const netHost=()=>!room?.isHost||room.isHost();   // alone, you are your own host
+let lastM=0;
+// The player who runs the shared gorillas is chosen among people actually playing Sandbox or Zombies (smallest id),
+// so a forgotten tab in the background can never be stuck holding the job. If they go quiet, you take over.
+function netHost(){
+  if(!room?.peers)return true;
+  const list=room.peers(),me=list.find(p=>p.isMe)?.peer;if(!me)return true;
+  const act=list.filter(p=>p.isMe?(sandbox||zombieMode):(p.presence?.md==='sand'||p.presence?.md==='zomb')).map(p=>p.peer).sort();
+  if(!act.length||act[0]===me)return true;
+  const now=performance.now();
+  return (sandbox||zombieMode)&&now-lastM>3000&&now-modeStart>3000; // the chosen player has gone quiet: take over
+}
+let modeStart=0;
 const others=f=>room?room.peers().filter(p=>!p.isMe&&p.presence&&f(p.presence)):[];
 const emit=(k,d)=>room?.emit?.(k,d);
 const setMyMode=m=>room?.presence({md:m});
@@ -894,12 +905,12 @@ function zombieCheck(){ // one life: a zombie reaching you ends your game (stand
 function zombieDeath(){dead=true;deaths=1;publishKD();sound(110,.8,.7,'sawtooth');buzz(hands.left,1,400);buzz(hands.right,1,400);
   setTimeout(()=>{if(zombieMode)travel(false)},5000)}
 function startZombies(){
-  travel(true);inGame=false;timeLeft=0;targets.forEach(t=>{if(!t.userData.bar)t.visible=false});
+  travel(true);modeStart=performance.now();inGame=false;timeLeft=0;targets.forEach(t=>{if(!t.userData.bar)t.visible=false});
   zombieMode=true;kills=0;deaths=0;dead=false;setMyMode('zomb');publishKD();
   if(netHost())makeMonkeys(zCount(),'z');
 }
 function startSandbox(){
-  travel(true);inGame=false;sandbox=true;timeLeft=0;targets.forEach(t=>{if(!t.userData.bar)t.visible=false});
+  travel(true);modeStart=performance.now();inGame=false;sandbox=true;timeLeft=0;targets.forEach(t=>{if(!t.userData.bar)t.visible=false});
   setMyMode('sand');makeMonkeys(Qs.monkeys);
 }
 const duelSign=put(sign.clone(),-5.75,2.2,L-1);duelSign.rotation.y=Math.PI/2;
@@ -942,7 +953,7 @@ function drawDuelBoard(){
   g.font='20px serif';g.fillText('Shoot this board to leave',256,244);tex.needsUpdate=true;
 }
 function onNetEvent({k,d}){
-  if(k==='M'){if(netHost()||!(sandbox||zombieMode))return;makeMonkeys(d[0],d[1]?'z':'g');if(d[2]!==wave){wave=d[2];if(d[1])monkeys.forEach(spawnMonkey)}
+  if(k==='M'){lastM=performance.now();if(netHost()||!(sandbox||zombieMode))return;makeMonkeys(d[0],d[1]?'z':'g');if(d[2]!==wave){wave=d[2];if(d[1])monkeys.forEach(spawnMonkey)}
     for(let i=0;i<d[0];i++)if(monkeys[i])monkeys[i].userData.net=[d[3+3*i],d[4+3*i],d[5+3*i]]}
   else if(k==='H'){const m=monkeys[d[0]];if(m)fxHit(m,V(d[1],d[2],d[3]),d[4])}
   else if(k==='W'){const p=panes[d[0]];if(p)breakPane(p)}
