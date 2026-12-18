@@ -111,9 +111,10 @@ const buzz=(h,v,ms)=>h?.src?.gamepad?.hapticActuators?.[0]?.pulse(v,ms);
 /* ---------- gun ---------- */
 const holder=new THREE.Group(),align=new THREE.Group(),recoil=new THREE.Group(),body=new THREE.Group();
 holder.add(align);align.add(recoil);recoil.add(body);
+const sgBody=new THREE.Group();recoil.add(sgBody);sgBody.visible=false; // the sawed-off lives here
 holder.position.set(.08,1.45,-.55);holder.rotation.y=Math.PI/2;scene.add(holder);
 holder.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(),V(0,0,-.45)]),new THREE.LineBasicMaterial({color:0xffe14d})));
-renderer.xr.addEventListener('sessionstart',()=>{initAudio();holder.children[1].visible=false;timeLeft=90;score=0});
+renderer.xr.addEventListener('sessionstart',()=>{initAudio();dailyCheck();holder.children[1].visible=false;timeLeft=90;score=0});
 renderer.xr.addEventListener('sessionend',()=>{scene.add(holder);holder.position.set(.08,1.45,-.55);holder.rotation.set(0,Math.PI/2,0);holder.children[1].visible=true;
   rig.position.set(0,0,0);rig.rotation.set(0,0,0);camera.position.set(0,1.5,0);camera.quaternion.identity();pv.set(0,0,0);inGame=false;drop=null;frames=0;if(gorilla)gorilla.group.visible=false;onresize()});
 const muzzle=V(0,.07,-.25),cylPos=V(0,.05,-.09);let modelCyl;
@@ -150,7 +151,7 @@ for(const [id,fn,n] of [['fg',setGun,'Peacemaker'],['fs',setLoader,'Speedloader'
 
 // sliders: ry = 90 is the default and means "barrel along -Z"
 const cfg={rx:0,ry:90,rz:0,px:0,py:-.01,pz:.01,scale:1.35};
-function applyCfg(){const d=Math.PI/180;align.rotation.set(cfg.rx*d,(cfg.ry-90)*d,cfg.rz*d);align.position.set(cfg.px,cfg.py,cfg.pz);align.scale.setScalar(cfg.scale)}
+function applyCfg(){const d=Math.PI/180;align.rotation.set(cfg.rx*d,(cfg.ry-90)*d,cfg.rz*d);align.position.set(cfg.px,cfg.py,cfg.pz);align.scale.setScalar(cfg.scale);sgBody.scale.setScalar(1/cfg.scale)}
 for(const k in cfg){const [min,max,step]=k[0]==='r'?[-180,180,1]:k[0]==='p'?[-.25,.25,.005]:[.5,2,.01];
   const l=document.createElement('label');l.innerHTML=`${k}<input type="range" min="${min}" max="${max}" step="${step}" value="${cfg[k]}"><output>${cfg[k]}</output>`;
   l.children[0].oninput=e=>{cfg[k]=+e.target.value;l.children[1].value=cfg[k];applyCfg()};document.getElementById('sliders').append(l)}
@@ -163,12 +164,18 @@ const fling=(o,vel,life=3)=>{scene.add(o);falling.push({o,vel,life,spin:V().rand
 function shoot(){
   if(menuOpen){menuClick();return}
   if(dead)return;
-  const h=hands.right,r=!open&&rounds.find(r=>r.userData.state==='live');
+  const sg=weapon==='shotgun',h=hands.right,r=!open&&(sg?sgShells.find(x=>x.state==='live'):rounds.find(x=>x.userData.state==='live'));
   if(!r){SFX.dry();buzz(h,.2,20);return}
-  r.userData.state='spent';paint();SFX.shot();buzz(h,1,90);
+  if(sg){r.state='spent';sgPaint();sound(1300,.5,1,'noise');sound(80,.35,1,'sine');buzz(h,1,170)}
+  else{r.userData.state='spent';paint();SFX.shot();buzz(h,1,90)}
   recoil.updateWorldMatrix(true,false);
-  const from=recoil.localToWorld(muzzle.clone()),dir=V(0,0,-1).applyQuaternion(recoil.getWorldQuaternion(Q()));
-  kick=1;caster.set(from,dir);if(room)room.presence({sn:++shotN,so:r3(from.toArray()),sd:r3(dir.toArray())}).catch(()=>{});
+  const from=recoil.localToWorld(sg?sgMuzzle.clone().multiplyScalar(1/cfg.scale):muzzle.clone()),dir=V(0,0,-1).applyQuaternion(recoil.getWorldQuaternion(Q()));
+  kick=sg?1.6:1;if(room)room.presence({sn:++shotN,so:r3(from.toArray()),sd:r3(dir.toArray())}).catch(()=>{});
+  if(sg){pelletMode=true;for(let i=0;i<8;i++)rayShot(from,dir.clone().add(V((Math.random()-.5)*.16,(Math.random()-.5)*.16,(Math.random()-.5)*.16)).normalize());pelletMode=false}
+  else rayShot(from,dir);
+}
+function rayShot(from,dir){
+  caster.set(from,dir);
   const hit=caster.intersectObjects(scene.children,true).find(h=>shootable(h.object));
   const me=selfHit(),pk=remoteHit(),mine=me&&(!hit||me.dist<hit.distance)&&(!pk||me.dist<pk.dist),pkWins=!mine&&pk&&(!hit||pk.dist<hit.distance);
   const to=mine?me.point:pkWins?pk.point:hit?hit.point:from.clone().addScaledVector(dir,50);
@@ -194,9 +201,10 @@ function shoot(){
   if(t.userData.points===10){SFX.smash();for(let i=0;i<10;i++){const s=put(box(.03,.04,.008,0x3f8f5a,.3),...hit.point.toArray());fling(s,V().randomDirection().multiplyScalar(2),1.5)}}
   else sound(500,.15,.5,'square');
 }
-function openCyl(){open=true;openAge=0;cylOpen.visible=true;if(modelCyl)modelCyl.visible=false;SFX.latch();buzz(hands.right,.5,40)}
-function closeCyl(){open=false;cylOpen.visible=false;if(modelCyl)modelCyl.visible=true;SFX.lock();buzz(hands.right,.8,50)}
+function openCyl(){if(weapon==='shotgun'){sgOpen();return}open=true;openAge=0;cylOpen.visible=true;if(modelCyl)modelCyl.visible=false;SFX.latch();buzz(hands.right,.5,40)}
+function closeCyl(){if(weapon==='shotgun'){sgClose();return}open=false;cylOpen.visible=false;if(modelCyl)modelCyl.visible=true;SFX.lock();buzz(hands.right,.8,50)}
 function eject(){
+  if(weapon==='shotgun'){sgEject();return}
   const spent=rounds.filter(r=>r.userData.state==='spent');if(!spent.length)return;
   for(const r of spent){const c=cartridge();c.userData.tip.visible=false;r.getWorldPosition(c.position);r.getWorldQuaternion(c.quaternion);
     fling(c,V((Math.random()-.5)*.4,-.3,(Math.random()-.5)*.4));r.userData.state='empty'}
@@ -207,6 +215,7 @@ function housing(){const g=new THREE.Group(),a=cyl(.027,.035,0x111111,.4),k=cyl(
 function grab(h){
   if(!held&&mug&&h.grip.getWorldPosition(V()).distanceTo(mug.getWorldPosition(V()))<.25){h.grip.add(mug);mug.position.set(0,-.05,-.03);mugHeld=true;return}
   if(held||h.grip.getWorldPosition(V()).distanceTo(pouch.getWorldPosition(V()))>.22)return;
+  if(weapon==='shotgun'){const o=new THREE.Group();o.add(shellProto?shellProto.clone(true):cyl(.009,.07,0xb02020,.2));put(o,0,0,-.05,h.grip);held={o,full:false,shell:true};buzz(h,.4,30);return}
   const o=new THREE.Group();o.add(loaderModel.clone());
   o.userData.extra=[...Array(6)].map((_,i)=>{const a=i*Math.PI/3;return put(cartridge(),Math.cos(a)*.017,Math.sin(a)*.017,-.025,o)});
   put(o,0,0,-.05,h.grip);held={o,full:true};buzz(h,.4,30);
@@ -374,7 +383,7 @@ drawSign();document.fonts?.ready.then(drawSign);
 function travel(game){
   duel=false;zombieMode=false;dead=false;hp=100;shown='';setMyMode(game?'tp':'lobby');inGame=game;endSandbox();resetWindows();mug?.removeFromParent();mug=null;mugHeld=false;const h=camera.position.clone().applyQuaternion(rig.quaternion);
   rig.position.set(-h.x,-(drop||0),(game?0:L+2)-h.z);pv.set(0,0,0);
-  rounds.forEach(r=>r.userData.state='live');paint();
+  rounds.forEach(r=>r.userData.state='live');paint();sgShells.forEach(s=>s.state='live');sgPaint();
   if(game){score=0;timeLeft=90;targets.forEach(t=>t.visible=true)}else drawSign();
 }
 
@@ -626,7 +635,7 @@ const roam=()=>V((Math.random()-.5)*14,0,(Math.random()-.5)*12);
 function spawnMonkey(m){cleanRag(m);const u=m.userData;u.hp=3;u.dead=0;u.goal=roam();if(u.zombie){const a=Math.random()*6.283,r=18+Math.random()*8;m.position.set(Math.cos(a)*r,0,Math.sin(a)*r)}else m.position.copy(roam());m.rotation.set(0,0,0);u.head.scale.copy(u.headSize)}
 function endSandbox(){sandbox=false;if(room&&netHost()&&others(p=>p.md==='sand'||p.md==='zomb').length)return; // others are still playing
   monkeys.forEach(cleanRag);monkeys.forEach(m=>scene.remove(m));monkeys.length=0}
-function gib(p,color,n){for(let i=0,c=Math.ceil(n*Qs.particles);i<c;i++){const s=.02+Math.random()*.045,c=put(box(s,s,s,color),p.x,p.y,p.z);fling(c,V().randomDirection().multiplyScalar(2.5).add(V(0,1.5,0)),2.5)}}
+function gib(p,color,n){for(let i=0,c=Math.ceil(n*Qs.particles*(pelletMode?.25:1));i<c;i++){const s=.02+Math.random()*.045,c=put(box(s,s,s,color),p.x,p.y,p.z);fling(c,V().randomDirection().multiplyScalar(2.5).add(V(0,1.5,0)),2.5)}}
 const poolGeo=new THREE.CircleGeometry(1,14),poolMat=new THREE.MeshBasicMaterial({color:0x7a000c});
 function pool(at){const c=new THREE.Mesh(poolGeo,poolMat);c.scale.setScalar(.25+Math.random()*.25);
   c.userData.hole=true;c.rotation.x=-Math.PI/2;put(c,at.x,.006+Math.random()*.004,at.z);effects.push({o:c,life:15,keep:true})}
@@ -657,6 +666,7 @@ function updateMonkeys(dt,now){
 }
 
 load(['./Gilla_Player_NoHead.glb'],m=>headless=m,'Headless');
+load(['./sawed-off_shotgun.glb'],setShotgun,'Shotgun');load(['./low-poly_shotgun_shell_12_gauge.glb'],setShell,'Shell');
 load(['./gilla_-_player_both_arms_torn_off.glb'],m=>torn.both=m,'BothArms');load(['./gilla_-_player_left_arm_torn_off.glb'],m=>torn.left=m,'LeftArm');load(['./gilla_-_player_right_arm_torn_off.glb'],m=>torn.right=m,'RightArm');
 /* ---------- quality modes and menu ---------- */
 const MODES={
@@ -770,11 +780,10 @@ const r3=a=>a.map(x=>Math.round(x*1000)/1000),mpStatus=t=>{const m=document.getE
 function newRemote(peer){
   if(!template)return null;
   const av=buildAvatar(SK.clone(template.model),template.H,false),col=new THREE.Color().setHSL((parseInt(peer.peer.slice(0,4),36)%360)/360,.75,.55);
-  const wrap=body.children[0]?.clone(true),al=new THREE.Group(),gun=new THREE.Group();
-  if(wrap){al.add(wrap);al.rotation.copy(align.rotation);al.position.copy(align.position);al.scale.copy(align.scale)}gun.add(al);
+  const al=new THREE.Group(),gun=new THREE.Group();gun.add(al);
   const tag=new THREE.Mesh(new THREE.SphereGeometry(.05,10,8),new THREE.MeshBasicMaterial({color:col}));
   scene.add(av.group,gun,tag);
-  return{av,gun,tag,head:V(),hq:Q(),hands:{left:{pos:V(),quat:Q()},right:{pos:V(),quat:Q()}},fresh:true,sn:peer.presence.sn,tgt:null}
+  return{av,gun,al,wp:null,tag,head:V(),hq:Q(),hands:{left:{pos:V(),quat:Q()},right:{pos:V(),quat:Q()}},fresh:true,sn:peer.presence.sn,tgt:null}
 }
 function dropRemote(r){r.mug?.removeFromParent();r.av.group.removeFromParent();r.gun.removeFromParent();r.tag.removeFromParent()}
 function remoteShot(o,d){
@@ -795,6 +804,9 @@ function applyPeers(){
 function updateRemotes(dt){
   const k=1-Math.exp(-14*dt);
   for(const [rid,r] of remotes){const d=r.tgt;if(!d)continue;
+    const wp=d.wp||'p';
+    if(r.wp!==wp){r.wp=wp;r.al.clear();r.al.rotation.set(0,0,0);r.al.position.set(0,0,0);r.al.scale.setScalar(1);
+      const src=wp==='s'?sgModel:body.children[0];if(src){r.al.add(src.clone(true));if(wp!=='s'){r.al.rotation.copy(align.rotation);r.al.position.copy(align.position);r.al.scale.copy(align.scale)}}}
     const dr=d.dr;if(dr){if(!r.mug||r.mugKind!==dr[0]){r.mug?.removeFromParent();r.mug=buildMug(dr[0]===0);r.mug.userData.remoteMug=rid;r.mugKind=dr[0];scene.add(r.mug)}
       r.mug.position.set(dr[1],dr[2],dr[3]);r.mug.userData.liquid.forEach(o=>o.visible=!!dr[4])}else if(r.mug){r.mug.removeFromParent();r.mug=null}
     const hp=V(...d.p),hq=new THREE.Quaternion(...d.hq),pose=(o,a)=>{if(!a)return false;const p=V(a[0],a[1],a[2]),q=new THREE.Quaternion(a[3],a[4],a[5],a[6]);
@@ -809,7 +821,7 @@ function sendPose(dt){
   if((mpTick+=dt)>1){mpTick=0;applyPeers()}
   if(!room||!renderer.xr.isPresenting||(sendT-=dt)>0)return;sendT=1/12;if(room.peers().length<2)return;
   const hand=h=>h?r3([...h.ray.getWorldPosition(V()).toArray(),...h.ray.getWorldQuaternion(Q()).toArray()]):null;
-  room.presence({p:r3(camera.getWorldPosition(V()).toArray()),hq:r3(camera.getWorldQuaternion(Q()).toArray()),l:hand(hands.left),r:hand(hands.right),dr:mugState()}).catch(()=>{});
+  room.presence({p:r3(camera.getWorldPosition(V()).toArray()),hq:r3(camera.getWorldQuaternion(Q()).toArray()),l:hand(hands.left),r:hand(hands.right),dr:mugState(),wp:weapon==='shotgun'?'s':'p'}).catch(()=>{});
 }
 // On your own website the game talks to server.js; inside a Claude artifact it uses Claude's built-in room instead.
 function connectWS(){return new Promise(res=>{
@@ -936,9 +948,9 @@ function remoteHit(){ // nearest other duelling player along your shot
       if(d2<rad*rad&&dist>.05&&(!best||dist<best.dist))best={id,dist,point:pt,hs}}}
   return best;
 }
-function hitPlayer(pk){gib(pk.point,0xb00012,pk.hs?16:8);sound(300,.14,.5,'noise');room?.signal?.(pk.id,{hit:{h:pk.hs?1:0}});buzz(hands.right,.5,40)}
+function hitPlayer(pk){gib(pk.point,0xb00012,pk.hs?16:8);sound(300,.14,.5,'noise');room?.signal?.(pk.id,{hit:{h:pk.hs?1:0,p:pelletMode?1:0}});buzz(hands.right,.5,40)}
 function onPlayerHit(from,h){ // you were shot
-  if(!duel||dead)return;lastFoe=from;lastHurt=performance.now();hp-=h.h?100:34;
+  if(!duel||dead)return;lastFoe=from;lastHurt=performance.now();hp-=h.p?(h.h?40:12):(h.h?100:34);
   flash.material.opacity=.55;flash.visible=true;sound(300,.14,.6,'noise');buzz(hands.left,1,150);buzz(hands.right,1,150);
   gib(camera.getWorldPosition(V()).add(V(0,-.3,0)),0xb00012,6);
   if(hp<=0){dead=true;deaths++;publishKD();room?.signal?.(lastFoe,{kill:1});sound(110,.6,.6,'sawtooth');setTimeout(()=>{if(duel)duelSpawn()},3000)}
@@ -972,6 +984,100 @@ function netTick(dt){
   if(room&&monkeys.length&&(mT-=dt)<0){mT=.1;emit('M',[monkeys.length,z?1:0,wave,...monkeys.flatMap(m=>[+m.position.x.toFixed(2),+m.position.z.toFixed(2),+m.rotation.y.toFixed(2)])])}
 }
 
+/* ---------- wallet, weapons and the gun shop ---------- */
+const WEAPONS={peacemaker:{name:'Peacemaker',price:0},shotgun:{name:'Sawed-off',price:100}};
+let weapon='peacemaker',pelletMode=false,walletMsg='',walletMsgT=0,sgModel=null,shellProto=null,propsDone=false;
+const wallet={money:100,owned:['peacemaker'],equipped:'peacemaker',last:''};
+const today=()=>new Date().toLocaleDateString('en-CA');
+const saveWallet=()=>{try{localStorage.setItem('avvr-wallet',JSON.stringify(wallet))}catch(e){}};
+{let saved=null;try{saved=JSON.parse(localStorage.getItem('avvr-wallet')||'null')}catch(e){}
+ if(saved&&typeof saved.money==='number')Object.assign(wallet,saved);else{wallet.last=today();saveWallet()}} // new players start with $100
+function dailyCheck(){ // $50 free every day you play
+  if(wallet.last!==today()){wallet.money+=50;wallet.last=today();walletMsg='+$50 daily bonus!';walletMsgT=6;saveWallet();sound(1500,.12,.3,'triangle');sound(2000,.12,.3,'triangle',.12)}
+  drawWallet();drawShop();
+}
+// the wrist display
+const wc=document.createElement('canvas');wc.width=256;wc.height=128;const walletTex=new THREE.CanvasTexture(wc);walletTex.colorSpace=THREE.SRGBColorSpace;
+const wristPanel=new THREE.Group();wristPanel.add(new THREE.Mesh(new THREE.BoxGeometry(.11,.012,.065),M(0x4a2a14)));
+{const f=new THREE.Mesh(new THREE.PlaneGeometry(.1,.05),new THREE.MeshBasicMaterial({map:walletTex}));f.rotation.x=-Math.PI/2;f.position.y=.0075;wristPanel.add(f)}
+wristPanel.position.set(0,.045,.075);
+function drawWallet(){const g=wc.getContext('2d');g.fillStyle='#14251a';g.fillRect(0,0,256,128);g.strokeStyle='#c89b45';g.lineWidth=6;g.strokeRect(3,3,250,122);
+  g.textAlign='center';g.fillStyle='#7dff9a';g.font='bold 64px serif';g.fillText('$'+wallet.money,128,76);
+  g.font='22px serif';g.fillStyle='#e8b654';g.fillText(walletMsgT>0?walletMsg:WEAPONS[wallet.equipped].name,128,110);walletTex.needsUpdate=true}
+function updateWallet(dt){
+  if(hands.left){if(wristPanel.parent!==hands.left.grip)hands.left.grip.add(wristPanel)}else wristPanel.removeFromParent();
+  if(walletMsgT>0&&(walletMsgT-=dt)<=0)drawWallet();
+}
+// the sawed-off shotgun and its shells
+const sgBreech=V(0,.06,-.06),sgMuzzle=V(0,.04,-.3),sgShells=[{state:'live'},{state:'live'}],sgSlots=[],spentMat=new THREE.MeshStandardMaterial({color:0x444444,roughness:.9});
+{const ph=new THREE.Group();put(box(.05,.04,.3,0x33333a,.8),0,.05,-.15,ph);put(box(.04,.1,.05,0x5a3218),0,-.03,.04,ph);ph.userData.placeholder=true;sgBody.add(ph)}
+function sgPaint(){sgSlots.forEach((o,i)=>{const st=sgShells[i].state;o.visible=open&&weapon==='shotgun'&&st!=='empty';
+  o.traverse(m=>{if(m.isMesh){m.userData.orig??=m.material;m.material=st==='spent'?spentMat:m.userData.orig}})})}
+function buildSlots(){
+  sgSlots.splice(0).forEach(o=>o.removeFromParent());
+  for(let i=0;i<2;i++){const o=shellProto?shellProto.clone(true):cyl(.009,.07,0xb02020,.2);if(!shellProto)o.rotation.x=Math.PI/2;
+    o.position.copy(sgBreech).add(V((i?1:-1)*.012,0,0));o.visible=false;sgBody.add(o);sgSlots.push(o)}
+  sgPaint();
+}
+function setShotgun(obj){
+  sgModel?.removeFromParent();obj.updateMatrixWorld(true);
+  const b=new THREE.Box3().setFromObject(obj),size=b.getSize(V()),s=.42/size.x,wrap=new THREE.Group();wrap.add(obj);wrap.scale.setScalar(s);
+  const grip=V(b.min.x+size.x*.115,b.min.y+size.y*.23,(b.min.z+b.max.z)/2); // the grip sits in your hand
+  wrap.position.set(-grip.x*s,-grip.y*s,-grip.z*s);
+  const rot=new THREE.Group();rot.rotation.y=Math.PI/2;rot.add(wrap);sgModel=rot;sgBody.add(rot); // barrels point forward
+  const tip=V(b.max.x,b.min.y+size.y*.84,grip.z).sub(grip).multiplyScalar(s);sgMuzzle.set(tip.z,tip.y,-tip.x);
+  const br=V(b.min.x+size.x*.345,b.min.y+size.y,grip.z).sub(grip).multiplyScalar(s);sgBreech.set(br.z,br.y+.04,-br.x);
+  sgBody.children.filter(c=>c.userData.placeholder).forEach(c=>c.removeFromParent());buildSlots();
+}
+function setShell(obj){
+  obj.updateMatrixWorld(true);const b=new THREE.Box3().setFromObject(obj),size=b.getSize(V()),c=b.getCenter(V()),s=.07/Math.max(size.x,size.y,size.z);
+  obj.position.sub(c);const sc=new THREE.Group();sc.add(obj);sc.scale.setScalar(s);const rot=new THREE.Group();rot.rotation.y=Math.PI/2;rot.add(sc);shellProto=rot;buildSlots();
+}
+function sgOpen(){open=true;openAge=0;SFX.latch();buzz(hands.right,.5,40);sgPaint()}
+function sgClose(){open=false;SFX.lock();buzz(hands.right,.8,50);sgPaint()}
+function sgEject(){
+  const spent=sgShells.map((x,i)=>[x,i]).filter(([x])=>x.state==='spent');if(!spent.length)return;
+  for(const [x,i] of spent){const c=shellProto?shellProto.clone(true):cyl(.009,.07,0x444444);sgSlots[i].getWorldPosition(c.position);sgSlots[i].getWorldQuaternion(c.quaternion);
+    fling(c,V((Math.random()-.5)*.4,-.3,(Math.random()-.5)*.4));x.state='empty'}
+  sgPaint();SFX.clink();buzz(hands.right,.6,80);
+}
+function sgLoad(){const i=sgShells.findIndex(x=>x.state==='empty');if(i<0)return false;sgShells[i].state='live';sgPaint();return true}
+function equip(w){
+  weapon=w;wallet.equipped=w;saveWallet();
+  open=false;cylOpen.visible=false;if(modelCyl)modelCyl.visible=true;
+  if(held){held.o.removeFromParent();held=null}
+  body.visible=w==='peacemaker';sgBody.visible=w==='shotgun';sgPaint();paint();drawWallet();
+  room?.presence({wp:w==='shotgun'?'s':'p'});
+}
+// the gun shop in the Gunsmith: touch a sign to buy or equip
+const SHOP=[{id:'peacemaker',z:L+11},{id:'shotgun',z:L+12.1},{id:'soon',z:L+13.2}],shopBtns=[];
+for(const it of SHOP){const c=document.createElement('canvas');c.width=320;c.height=160;it.c=c;it.t=new THREE.CanvasTexture(c);it.t.colorSpace=THREE.SRGBColorSpace;
+  const m=new THREE.Mesh(new THREE.PlaneGeometry(.8,.4),new THREE.MeshBasicMaterial({map:it.t}));m.rotation.y=Math.PI/2;put(m,-10.97,.3,it.z);m.userData.shop=it.id;shopBtns.push(m)}
+function drawShop(){
+  for(const it of SHOP){const g=it.c.getContext('2d'),w=WEAPONS[it.id],owned=wallet.owned.includes(it.id),eq=wallet.equipped===it.id,afford=w&&wallet.money>=w.price;
+    g.fillStyle=!w?'#3a2a1c':eq?'#2f6a3a':owned?'#6e452a':afford?'#c89b45':'#4a4a4a';g.fillRect(0,0,320,160);g.strokeStyle='#e8d9b5';g.lineWidth=6;g.strokeRect(3,3,314,154);
+    g.textAlign='center';g.fillStyle=!w||(!owned&&afford)?'#2b170d':'#f3dfb5';
+    if(!w){g.font='bold 34px serif';g.fillText('More guns &',160,70);g.fillText('cosmetics',160,112);g.font='24px serif';g.fillText('coming soon',160,146);it.t.needsUpdate=true;continue}
+    g.font='bold 40px serif';g.fillText(w.name,160,62);g.font='32px serif';
+    g.fillText(eq?'EQUIPPED':owned?'Touch to equip':afford?'Buy $'+w.price:'Need $'+(w.price-wallet.money)+' more',160,116);it.t.needsUpdate=true}
+}
+function shopPress(id){
+  const w=WEAPONS[id];if(!w)return;
+  if(wallet.owned.includes(id)){if(wallet.equipped!==id){equip(id);sound(1800,.08,.3,'triangle')}}
+  else if(wallet.money>=w.price){wallet.money-=w.price;wallet.owned.push(id);equip(id);sound(1500,.1,.4,'triangle');sound(2000,.15,.4,'triangle',.1);buzz(hands.left,.6,60);buzz(hands.right,.6,60)}
+  else{sound(200,.2,.4,'square');buzz(hands.left,.3,80)}
+  saveWallet();drawWallet();drawShop();
+}
+function updateShop(){
+  if(!propsDone&&loaded.Peacemaker&&loaded.Shotgun&&sgModel&&body.children[0]){propsDone=true; // guns on display on the counter
+    const a=body.children[0].clone(true),b=sgModel.clone(true);for(const [o,z] of [[a,L+11],[b,L+12.1]]){o.rotation.z=Math.PI/2;put(o,-11.3,.64,z)}}
+  for(const m of shopBtns){if(m.userData.shop==='soon')continue;
+    const near=[hands.left,hands.right].some(h=>h&&h.grip.getWorldPosition(V()).distanceTo(m.position)<.2);
+    if(near&&!m.userData.near)shopPress(m.userData.shop);m.userData.near=near}
+}
+drawWallet();drawShop();
+equip(wallet.owned.includes(wallet.equipped)?wallet.equipped:'peacemaker');
+
 /* ---------- loop ---------- */
 let turned=false,bDown=false;const lastQ=Q(),clock=new THREE.Clock();
 let lastErr="";
@@ -980,7 +1086,7 @@ function frame(){
   const dt=Math.min(clock.getDelta(),.033)||.011;
   if(renderer.xr.isPresenting){
     if(drop===null&&++frames>20){drop=Math.max(0,camera.position.y-.8);travel(false)}
-    updateWindows(dt);updateDoors(dt);locomote(dt);updateBody();updateBar();updateRemotes(dt);sendPose(dt);updateVoice();netTick(dt);
+    updateWindows(dt);updateDoors(dt);locomote(dt);updateBody();updateBar();updateRemotes(dt);sendPose(dt);updateVoice();netTick(dt);updateWallet(dt);updateShop();
     const right=hands.right,left=hands.left,pad=right?.src?.gamepad;
     if(pad){
       const x=pad.axes[2]||0;
@@ -1001,10 +1107,11 @@ function frame(){
     pouch.position.set(camera.position.x,camera.position.y*.55,camera.position.z).addScaledVector(side,.2).addScaledVector(f,.08);
     pouch.rotation.y=Math.atan2(-f.x,-f.z);
     if(held?.full&&open&&left&&held.o.getWorldPosition(V()).distanceTo(cylOpen.getWorldPosition(V()))<.14)loadRounds();
+    if(held?.shell&&open&&weapon==='shotgun'&&held.o.getWorldPosition(V()).distanceTo(sgBody.localToWorld(sgBreech.clone()))<.14&&sgLoad()){held.o.removeFromParent();held=null;SFX.lock();buzz(hands.right,1,70);buzz(hands.left,1,70)}
     if(inGame){timeLeft-=dt;best=Math.max(best,score)}
   }
   kick=Math.max(0,kick-dt*7);recoil.position.z=kick*.035;recoil.rotation.x=kick*.35;
-  updateDrunk(dt,clock.elapsedTime);updateWounds(dt);updateMonkeys(dt,clock.elapsedTime);body.rotation.z=open?.2:0;cylOpen.position.x+=((open?cylPos.x-.055:cylPos.x)-cylOpen.position.x)*.3;
+  updateDrunk(dt,clock.elapsedTime);updateWounds(dt);updateMonkeys(dt,clock.elapsedTime);body.rotation.z=open&&weapon==='peacemaker'?.2:0;sgBody.rotation.z=open&&weapon==='shotgun'?.25:0;cylOpen.position.x+=((open?cylPos.x-.055:cylPos.x)-cylOpen.position.x)*.3;
   for(let i=falling.length;i--;){const p=falling[i];p.vel.y-=9.8*dt;p.o.position.addScaledVector(p.vel,dt);p.o.rotation.x+=p.spin.x*dt;p.o.rotation.z+=p.spin.z*dt;
     if(p.o.position.y<.02){p.o.position.y=.02;p.vel.multiplyScalar(.5);p.vel.y=Math.abs(p.vel.y);p.spin.multiplyScalar(.7)}
     if((p.life-=dt)<0){scene.remove(p.o);falling.splice(i,1)}}
