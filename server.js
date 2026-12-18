@@ -69,10 +69,15 @@ function parse(me) {
 }
 function handle(me, txt) {
   const now = Date.now();
-  if (now - me.win > 1000) { me.win = now; me.msgs = 0; }
-  if (++me.msgs > 40) return; // at most 40 messages a second per player
+  if (now - me.win > 1000) { me.win = now; me.msgs = 0; me.sigs = 0; }
   let m;
   try { m = JSON.parse(txt); } catch { return; }
+  if (m.t === 's') { // voice set-up messages go to one player only
+    const to = peers.get(m.to);
+    if (to && m.data && ++me.sigs <= 200) send(to, { t: 's', from: me.id, data: m.data });
+    return;
+  }
+  if (++me.msgs > 40) return; // at most 40 movement messages a second per player
   if (m.t !== 'p' || !m.patch || typeof m.patch !== 'object' || Array.isArray(m.patch)) return;
   for (const k in m.patch) if (!/^[a-z]{1,4}$/i.test(k)) delete m.patch[k];
   const next = { ...me.presence };
