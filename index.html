@@ -16,6 +16,7 @@ input[type=range]{width:100%;accent-color:#c89b45}
 <p id="vrmsg" style="background:#000a;padding:8px">Checking VR…</p>
 <p>Headset<br><label style="display:block"><input type="radio" name="q" value="q2"> Quest 2</label><label style="display:block"><input type="radio" name="q" value="q3"> Quest 3 / 3S</label></p>
 <p id="mp" style="background:#000a;padding:8px">Multiplayer: connecting…</p>
+<p><button id="voiceBtn" style="font:inherit;padding:6px 10px">Join voice chat</button><br><span id="voiceMsg">Press this before you enter VR to allow your microphone.</span></p>
 <div id="sliders"></div>
 <p>Peacemaker file<br><input type="file" id="fg" accept=".glb"></p>
 <p>Speedloader file<br><input type="file" id="fs" accept=".glb"></p>
@@ -665,8 +666,8 @@ function drawMenu(){
   g.fillStyle='#e8b654';g.textAlign='center';g.font='56px Rye, serif';g.fillText('American Venom VR',512,100);
   for(const k in BTN){const [x,y,w,h]=BTN[k],on=k===mode;g.fillStyle=on?'#e8b654':'#5c3a20';g.fillRect(x,y,w,h);
     g.fillStyle=on?'#2b170d':'#f3dfb5';g.font='bold 44px serif';g.fillText(MODES[k].name,x+w/2,y+62);g.font='26px serif';MODES[k].info.forEach((t,i)=>g.fillText(t,x+w/2,y+100+i*30))}
-  g.fillStyle='#f3dfb5';g.font='28px serif';g.fillText('Sharpness changes the next time you enter VR',512,400);
-  g.fillText('More settings coming soon',512,470);g.fillText('Players online: '+mpCount,512,520);g.fillText('Point with your right hand and pull the trigger. Press Y to close.',512,570);menuTex.needsUpdate=true}
+  g.fillStyle='#f3dfb5';g.font='28px serif';drawMic(g);g.fillStyle='#f3dfb5';g.textAlign='center';g.font='28px serif';g.fillText('Sharpness changes the next time you enter VR',512,438);
+  g.fillText('More settings coming soon',512,484);g.fillText('Players online: '+mpCount,512,528);g.fillText('Point with your right hand and pull the trigger. Press Y to close.',512,570);menuTex.needsUpdate=true}
 document.fonts?.ready.then(drawMenu);
 const laser=new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(),V(0,0,-2)]),new THREE.LineBasicMaterial({color:0xffe14d}));laser.visible=false;
 function toggleMenu(){
@@ -679,13 +680,74 @@ function menuClick(){
   caster.set(r.ray.getWorldPosition(V()),V(0,0,-1).applyQuaternion(r.ray.getWorldQuaternion(Q())));
   const hit=caster.intersectObject(menu)[0];if(!hit)return;
   const x=hit.uv.x*1024,y=(1-hit.uv.y)*640;
+  if(voiceHit(x,y))return;
   for(const k in BTN){const [bx,by,w,h]=BTN[k];if(x>bx&&x<bx+w&&y>by&&y<by+h){setMode(k);sound(1800,.06,.3,'triangle');buzz(r,.4,40)}}
 }
 renderer.xr.addEventListener('sessionstart',()=>{xrSession=renderer.xr.getSession();setMode(mode)});
 renderer.xr.addEventListener('sessionend',()=>{xrSession=null;menuOpen=false;menu.visible=false;laser.visible=false});
 {let saved;try{saved=localStorage.getItem('avvr-mode')}catch(e){}
  setMode(MODES[saved]?saved:/Quest 3/i.test(navigator.userAgent)?'q3':'q2');
- document.querySelectorAll('input[name=q]').forEach(r=>r.onchange=()=>setMode(r.value))}
+ document.querySelectorAll('input[name=q]').forEach(r=>r.onchange=()=>setMode(r.value));document.getElementById('voiceBtn').onclick=()=>joinVoice()}
+
+/* ---------- voice chat (website version only) ---------- */
+var voiceOn=false,micMuted=false,micStream=null; // var: drawMenu runs before this block
+const pcs=new Map(),RTC={iceServers:[{urls:'stun:stun.l.google.com:19302'}]};
+const voiceMsg=t=>{const m=document.getElementById('voiceMsg');if(m)m.textContent=t};
+function drawMic(g){
+  const [x,y,w,h]=[292,335,440,60];g.fillStyle=voiceOn&&micStream&&!micMuted?'#e8b654':'#5c3a20';g.fillRect(x,y,w,h);
+  g.fillStyle=voiceOn&&micStream&&!micMuted?'#2b170d':'#f3dfb5';g.font='bold 30px serif';g.textAlign='center';
+  g.fillText(!voiceOn?'Voice off (join on the start screen)':!micStream?'Listening only (no mic)':micMuted?'Mic muted. Tap to unmute':'Mic on. Tap to mute',x+w/2,y+40);
+}
+function voiceHit(x,y){
+  if(!(x>292&&x<732&&y>335&&y<395))return false;
+  if(voiceOn&&micStream){micMuted=!micMuted;micStream.getAudioTracks().forEach(t=>t.enabled=!micMuted);drawMenu();sound(1800,.06,.3,'triangle')}
+  return true;
+}
+async function joinVoice(){
+  if(voiceOn)return;
+  if(!room?.signal){voiceMsg('Voice chat only works on the website version.');return}
+  initAudio();
+  try{micStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});voiceMsg('Voice chat is on.')}
+  catch(e){micStream=null;voiceMsg('No microphone, so you can listen but not talk.')}
+  voiceOn=true;room.presence({vo:1});drawMenu();syncVoice();
+}
+function ensurePC(id){
+  if(pcs.has(id))return pcs.get(id);
+  const pc=new RTCPeerConnection(RTC),o={pc,pending:[]};pcs.set(id,o);
+  if(micStream)micStream.getAudioTracks().forEach(t=>pc.addTrack(t,micStream));else pc.addTransceiver('audio',{direction:'recvonly'});
+  pc.onicecandidate=e=>{if(e.candidate)room.signal(id,{c:e.candidate})};
+  pc.ontrack=e=>attachVoice(id,e.streams[0]||new MediaStream([e.track]));
+  pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed'||pc.connectionState==='closed')closePC(id)};
+  return o;
+}
+function closePC(id){const o=pcs.get(id);if(!o)return;pcs.delete(id);try{o.node?.disconnect();o.pc.close()}catch(e){}}
+async function callPeer(id){const o=ensurePC(id);await o.pc.setLocalDescription(await o.pc.createOffer());room.signal(id,{d:o.pc.localDescription})}
+async function onSignal({from,data}){
+  if(!voiceOn||!data)return;const o=ensurePC(from),pc=o.pc;
+  try{
+    if(data.d){await pc.setRemoteDescription(data.d);for(const c of o.pending.splice(0))await pc.addIceCandidate(c).catch(()=>{});
+      if(data.d.type==='offer'){await pc.setLocalDescription(await pc.createAnswer());room.signal(from,{d:pc.localDescription})}}
+    else if(data.c){if(pc.remoteDescription)await pc.addIceCandidate(data.c).catch(()=>{});else o.pending.push(data.c)}
+  }catch(e){console.warn('voice',e)}
+}
+function attachVoice(id,stream){
+  const o=pcs.get(id);if(!o||o.node)return;
+  o.audio=new Audio();o.audio.srcObject=stream;o.audio.muted=true;o.audio.play?.().catch(()=>{}); // keeps the stream flowing into Web Audio
+  const pan=new PannerNode(ac,{panningModel:'HRTF',distanceModel:'inverse',refDistance:1.5,rolloffFactor:1.3,maxDistance:60}),gain=ac.createGain();
+  gain.gain.value=1.4;ac.createMediaStreamSource(stream).connect(pan).connect(gain).connect(ac.destination);o.node=pan;
+}
+function syncVoice(){ // call everyone who has joined voice; the player with the smaller id makes the call
+  if(!voiceOn||!room)return;const me=room.peers().find(p=>p.isMe)?.peer,live=new Set();
+  for(const p of room.peers()){if(p.isMe||p.presence?.vo!==1)continue;live.add(p.peer);
+    if(!pcs.has(p.peer)){ensurePC(p.peer);if(me<p.peer)callPeer(p.peer).catch(e=>console.warn('voice',e))}}
+  for(const id of [...pcs.keys()])if(!live.has(id))closePC(id);
+}
+function updateVoice(){ // voices come from the speaker's gorilla
+  if(!voiceOn||!ac)return;const L=ac.listener,q=camera.getWorldQuaternion(Q()),p=camera.getWorldPosition(V()),f=V(0,0,-1).applyQuaternion(q),u=V(0,1,0).applyQuaternion(q);
+  if(L.positionX){L.positionX.value=p.x;L.positionY.value=p.y;L.positionZ.value=p.z;L.forwardX.value=f.x;L.forwardY.value=f.y;L.forwardZ.value=f.z;L.upX.value=u.x;L.upY.value=u.y;L.upZ.value=u.z}
+  else{L.setPosition(p.x,p.y,p.z);L.setOrientation(f.x,f.y,f.z,u.x,u.y,u.z)}
+  for(const [id,o] of pcs){const r=remotes.get(id);if(o.node&&r){o.node.positionX.value=r.head.x;o.node.positionY.value=r.head.y;o.node.positionZ.value=r.head.z}}
+}
 
 /* ---------- multiplayer (room capability) ---------- */
 const remotes=new Map();let room=null,sendT=0,shotN=0,mpTick=0;
@@ -713,6 +775,7 @@ function applyPeers(){
     const d=p.presence;r.tgt=d;
     if(d.sn!==undefined&&d.sn!==r.sn&&d.so&&d.sd)remoteShot(d.so,d.sd);r.sn=d.sn}
   for(const [id,r] of remotes)if(!seen.has(id)){dropRemote(r);remotes.delete(id)}
+  syncVoice();
 }
 function updateRemotes(dt){
   const k=1-Math.exp(-14*dt);
@@ -734,18 +797,21 @@ function sendPose(dt){
 // On your own website the game talks to server.js; inside a Claude artifact it uses Claude's built-in room instead.
 function connectWS(){return new Promise(res=>{
   let ws;try{ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host)}catch(e){return res(null)}
-  const state=new Map(),handlers=new Set(),mine={};let myId=null,done=false;
+  const state=new Map(),handlers=new Set(),sigHandlers=new Set(),mine={};let myId=null,done=false;
   const list=()=>[...state].map(([id,p])=>({peer:id,isMe:id===myId,kind:'viewer',presence:p}));
   const fire=()=>handlers.forEach(h=>h({peers:list()}));
   const apply=(p,patch)=>{for(const k in patch){if(patch[k]===null)delete p[k];else p[k]=patch[k]}return p};
   const api={peers:list,
     onPeers(h){handlers.add(h);setTimeout(()=>h({peers:list()}));return()=>handlers.delete(h)},
+    signal(to,data){if(ws.readyState===1)ws.send(JSON.stringify({t:'s',to,data}))},
+    onSignal(h){sigHandlers.add(h)},
     presence(patch){apply(mine,patch);if(ws.readyState===1)ws.send(JSON.stringify({t:'p',patch}));return Promise.resolve()}};
   ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}
     if(m.t==='hello'){myId=m.id;state.clear();state.set(myId,mine);for(const p of m.peers)state.set(p.id,p.presence);
       if(Object.keys(mine).length)ws.send(JSON.stringify({t:'p',patch:mine}));done=true;res(api);fire()}
     else if(m.t==='p'){state.set(m.id,apply({...(state.get(m.id)||{})},m.patch));fire()}
-    else if(m.t==='leave'){state.delete(m.id);fire()}};
+    else if(m.t==='leave'){state.delete(m.id);fire()}
+    else if(m.t==='s')sigHandlers.forEach(h=>h({from:m.from,data:m.data}))};
   ws.onerror=()=>{if(!done)res(null)};
   ws.onclose=()=>{state.clear();fire();mpStatus('Multiplayer: disconnected. Reload the page to reconnect.')};
   setTimeout(()=>{if(!done)res(null)},60000); // a sleeping free server can take about a minute to wake
@@ -754,7 +820,7 @@ function connectWS(){return new Promise(res=>{
   mpStatus('Multiplayer: connecting (the server may need up to a minute to wake up)…');
   const r=window.claude?.use?await window.claude.use('room').catch(()=>null):await connectWS();
   if(!r){mpStatus('Multiplayer: could not connect to the server');return}
-  room=r;r.onPeers(()=>{mpCount=r.peers().filter(p=>p.kind==='viewer').length;applyPeers();
+  room=r;r.onSignal?.(onSignal);r.onPeers(()=>{mpCount=r.peers().filter(p=>p.kind==='viewer').length;applyPeers();
     mpStatus('Multiplayer: '+mpCount+' player'+(mpCount===1?'':'s')+' here');if(menuOpen)drawMenu()},e=>mpStatus('Multiplayer unavailable ('+e.code+')'));
 })();
 
@@ -766,7 +832,7 @@ function frame(){
   const dt=Math.min(clock.getDelta(),.033)||.011;
   if(renderer.xr.isPresenting){
     if(drop===null&&++frames>20){drop=Math.max(0,camera.position.y-.8);travel(false)}
-    updateWindows(dt);updateDoors(dt);locomote(dt);updateBody();updateBar();updateRemotes(dt);sendPose(dt);
+    updateWindows(dt);updateDoors(dt);locomote(dt);updateBody();updateBar();updateRemotes(dt);sendPose(dt);updateVoice();
     const right=hands.right,left=hands.left,pad=right?.src?.gamepad;
     if(pad){
       const x=pad.axes[2]||0;
