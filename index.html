@@ -181,8 +181,9 @@ function shoot(){
   if(hit.object===sign){travel(true);return}
   if(hit.object===sandSign){startSandbox();return}
   if(hit.object===duelSign){startDuel();return}
+  if(hit.object===zombieSign){startZombies();return}
   for(let p=hit.object;p;p=p.parent)if(p.userData.monkey){shootMonkey(p,hit.point);return}
-  if(hit.object===board){if(sandbox||duel||timeLeft<=0)travel(false);else hole(hit);return}
+  if(hit.object===board){if(sandbox||duel||zombieMode||timeLeft<=0)travel(false);else hole(hit);return}
   let o=hit.object;while(o&&!o.userData.order&&!o.userData.drink)o=o.parent;
   if(o?.userData.remoteMug){shards(hit.point);SFX.smash();room?.signal?.(o.userData.remoteMug,{smash:1});return}
   if(o?.userData.order){hole(hit);order(o.userData.order);return}
@@ -371,7 +372,7 @@ function drawSign(){const g=sc.getContext('2d');g.fillStyle='#2b170d';g.fillRect
   g.font='52px Rye, serif';g.fillText('Target Practice',256,90);g.font='34px serif';g.fillText('Shoot this sign to play',256,160);g.fillText('Best score: '+best,256,215);signTex.needsUpdate=true}
 drawSign();document.fonts?.ready.then(drawSign);
 function travel(game){
-  duel=false;shown='';setMyMode(game?'tp':'lobby');inGame=game;endSandbox();resetWindows();mug?.removeFromParent();mug=null;mugHeld=false;const h=camera.position.clone().applyQuaternion(rig.quaternion);
+  duel=false;zombieMode=false;dead=false;hp=100;shown='';setMyMode(game?'tp':'lobby');inGame=game;endSandbox();resetWindows();mug?.removeFromParent();mug=null;mugHeld=false;const h=camera.position.clone().applyQuaternion(rig.quaternion);
   rig.position.set(-h.x,-(drop||0),(game?0:L+2)-h.z);pv.set(0,0,0);
   rounds.forEach(r=>r.userData.state='live');paint();
   if(game){score=0;timeLeft=90;targets.forEach(t=>t.visible=true)}else drawSign();
@@ -565,7 +566,7 @@ function ragdoll(m,point){
   const u=m.userData;
   if(u.tornObj){const d=rigid(u.tornObj,.3,caster.ray.direction.clone().multiplyScalar(4).add(V(0,2.5,0)),V().randomDirection().multiplyScalar(6));u.rag={parts:[d],hl:u.tornObj,spurt:1.6};return}
   if(!headless){u.head.scale.setScalar(.001);return}
-  const hl=headless.clone(true);hl.scale.copy(u.body.scale);hl.position.copy(u.body.position);m.add(hl);u.body.visible=false;m.updateMatrixWorld(true);
+  const hl=headless.clone(true);if(u.zombie)zombifyObj(hl);hl.scale.copy(u.body.scale);hl.position.copy(u.body.position);m.add(hl);u.body.visible=false;m.updateMatrixWorld(true);
   const dir=caster.ray.direction.clone(),parts=[];
   for(const [name,r] of [['Gilla_Torso',.28],['Gilla_ArmL',.25],['Gilla_ArmR',.25]]){
     const o=hl.getObjectByName(name);if(!o)continue;
@@ -608,11 +609,11 @@ function armSide(m,point){const body=m.userData.body,line=new THREE.Line3();
 function tearArm(m,side,point){
   const u=m.userData;u.gone[side]=true;const key=u.gone.L&&u.gone.R?'both':u.gone.L?'left':'right';
   gib(point,0xb00012,18);gib(point,0x3c8a10,6);pool(m.position);sound(200,.3,.6,'sawtooth');
-  if(headless){const hl=headless.clone(true);hl.scale.copy(u.body.scale);hl.position.copy(u.body.position);m.add(hl);m.updateMatrixWorld(true);
+  if(headless){const hl=headless.clone(true);if(u.zombie)zombifyObj(hl);hl.scale.copy(u.body.scale);hl.position.copy(u.body.position);m.add(hl);m.updateMatrixWorld(true);
     const arm=hl.getObjectByName(side==='L'?'Gilla_ArmL':'Gilla_ArmR');
     if(arm){const d=rigid(arm,.25,caster.ray.direction.clone().multiplyScalar(3).add(V(side==='L'?2:-2,3,0).applyQuaternion(m.quaternion)),V().randomDirection().multiplyScalar(8));d.spurt=1.2;u.debris.push(d)}
     hl.removeFromParent()}
-  if(torn[key]){u.tornObj?.removeFromParent();const t=torn[key].clone(true);t.scale.copy(u.body.scale);t.position.copy(u.body.position);m.add(t);u.tornObj=t;u.body.visible=false}
+  if(torn[key]){u.tornObj?.removeFromParent();const t=torn[key].clone(true);if(u.zombie)zombifyObj(t);t.scale.copy(u.body.scale);t.position.copy(u.body.position);m.add(t);u.tornObj=t;u.body.visible=false}
 }
 
 /* ---------- sandbox mode ---------- */
@@ -622,8 +623,8 @@ const sandSign=put(sign.clone(),4.35,1.1,L-5.74);sandSign.scale.setScalar(.8);
 g.font='64px serif';g.fillText('Sandbox',256,115);g.font='34px serif';g.fillText('Shoot to mess around',256,190);
 const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;sandSign.material=new THREE.MeshBasicMaterial({map:t})}
 const roam=()=>V((Math.random()-.5)*14,0,(Math.random()-.5)*12);
-function spawnMonkey(m){cleanRag(m);const u=m.userData;u.hp=3;u.dead=0;u.goal=roam();m.position.copy(roam());m.rotation.set(0,0,0);u.head.scale.copy(u.headSize)}
-function endSandbox(){sandbox=false;if(room&&netHost()&&others(p=>p.md==='sand').length)return; // others are still playing
+function spawnMonkey(m){cleanRag(m);const u=m.userData;u.hp=3;u.dead=0;u.goal=roam();if(u.zombie){const a=Math.random()*6.283,r=18+Math.random()*8;m.position.set(Math.cos(a)*r,0,Math.sin(a)*r)}else m.position.copy(roam());m.rotation.set(0,0,0);u.head.scale.copy(u.headSize)}
+function endSandbox(){sandbox=false;if(room&&netHost()&&others(p=>p.md==='sand'||p.md==='zomb').length)return; // others are still playing
   monkeys.forEach(cleanRag);monkeys.forEach(m=>scene.remove(m));monkeys.length=0}
 function gib(p,color,n){for(let i=0,c=Math.ceil(n*Qs.particles);i<c;i++){const s=.02+Math.random()*.045,c=put(box(s,s,s,color),p.x,p.y,p.z);fling(c,V().randomDirection().multiplyScalar(2.5).add(V(0,1.5,0)),2.5)}}
 const poolGeo=new THREE.CircleGeometry(1,14),poolMat=new THREE.MeshBasicMaterial({color:0x7a000c});
@@ -641,14 +642,16 @@ function fxHit(m,point,act){ // what everyone sees when a gorilla is shot
 }
 function shootMonkey(m,point){
   if(m.userData.idx===undefined){fxHit(m,point,'x');return} // loose limbs just splash
-  const act=decideHit(m,point);fxHit(m,point,act);emit('H',[m.userData.idx,...r3(point.toArray()),act]);
+  const act=decideHit(m,point);fxHit(m,point,act);if(m.userData.zombie&&zombieMode&&(act==='kill'||act==='head')){kills++;publishKD()}
+  emit('H',[m.userData.idx,...r3(point.toArray()),act]);
 }
 function updateMonkeys(dt,now){
   for(const [i,m] of monkeys.entries()){const u=m.userData;
     for(const d of u.debris)stepBody(d,dt);
-    if(u.rag){stepRag(u.rag,dt);if((u.dead-=dt)<=0)spawnMonkey(m);continue}
-    if(u.dead>0){m.rotation.x=Math.max(-1.5,m.rotation.x-dt*5);m.position.y=.12;if((u.dead-=dt)<=0)spawnMonkey(m);continue}
+    if(u.rag){stepRag(u.rag,dt);u.dead-=dt;if(u.zombie)u.dead=Math.max(u.dead,.01);else if(u.dead<=0)spawnMonkey(m);continue}
+    if(u.dead>0){m.rotation.x=Math.max(-1.5,m.rotation.x-dt*5);m.position.y=.12;u.dead-=dt;if(u.zombie)u.dead=Math.max(u.dead,.01);else if(u.dead<=0)spawnMonkey(m);continue}
     if(!netHost()){if(u.net){const k=Math.min(1,dt*10);m.position.x+=(u.net[0]-m.position.x)*k;m.position.z+=(u.net[1]-m.position.z)*k;m.position.y=Math.abs(Math.sin(now*6+i))*.06;m.rotation.y=u.net[2]}continue} // another player runs the gorillas
+    if(u.zombie){zombieAI(m,u,dt,now,i);continue}
     const d=u.goal.clone().sub(m.position).setY(0);if(d.length()<.3)u.goal=roam();
     m.position.addScaledVector(d.normalize(),dt*(u.hp<3?1.8:.8));m.position.y=Math.abs(Math.sin(now*6+i))*.06;m.rotation.y=Math.atan2(d.x,d.z)}
 }
@@ -850,11 +853,50 @@ const others=f=>room?room.peers().filter(p=>!p.isMe&&p.presence&&f(p.presence)):
 const emit=(k,d)=>room?.emit?.(k,d);
 const setMyMode=m=>room?.presence({md:m});
 const mugState=()=>mug?[mug.userData.beer?0:1,...r3(mug.getWorldPosition(V()).toArray()),mug.userData.full?1:0]:null;
-function makeMonkeys(n){
-  if(!template)return;
+let zombieMode=false,wave=1,waveT=0,zMats=null;
+function zombieMats(body){ // black body-tint and black-and-red eyes, made once
+  if(zMats)return zMats;let bm,em;body.traverse(o=>{if(o.material?.name==='Gilla_Body')bm=o.material;if(o.material?.name==='Gilla_Eye')em=o.material});
+  if(!bm||!em)return zMats={};
+  const b=bm.clone();b.color.set(0x8fa889);const e=em.clone(),img=em.map?.image;
+  if(img){const c=document.createElement('canvas');c.width=img.width;c.height=img.height;const g=c.getContext('2d');g.drawImage(img,0,0);
+    const d=g.getImageData(0,0,c.width,c.height),p=d.data;
+    for(let i=0;i<p.length;i+=4){const l=(p[i]+p[i+1]+p[i+2])/765; // light parts go black, dark parts go red
+      p[i]=Math.round(208*(1-l)+10*l);p[i+1]=Math.round(16*(1-l)+10*l);p[i+2]=Math.round(16*(1-l)+10*l)}
+    g.putImageData(d,0,0);const t=new THREE.CanvasTexture(c);t.flipY=false;t.colorSpace=THREE.SRGBColorSpace;t.wrapS=em.map.wrapS;t.wrapT=em.map.wrapT;e.map=t}
+  return zMats={body:b,eye:e};
+}
+function zombifyObj(o){if(!zMats)return;o.traverse(x=>{if(x.material?.name==='Gilla_Body'&&zMats.body)x.material=zMats.body;if(x.material?.name==='Gilla_Eye'&&zMats.eye)x.material=zMats.eye})}
+const clearMonkeys=()=>{monkeys.forEach(cleanRag);monkeys.forEach(m=>scene.remove(m));monkeys.length=0};
+function makeMonkeys(n,kind='g',respawnAll=false){
+  if(!template)return;const z=kind==='z';
+  if(monkeys.length&&!!monkeys[0].userData.zombie!==z)clearMonkeys();
+  if(z&&!monkeys.length){wave=1;waveT=0}
   while(monkeys.length>n){const m=monkeys.pop();cleanRag(m);scene.remove(m)}
   while(monkeys.length<n){const m=new THREE.Group(),body=SK.clone(template.model),k=1.1/template.H;body.scale.setScalar(k);body.position.y=-template.min*k;m.add(body);
-    m.userData={monkey:true,body,idx:monkeys.length,head:body.getObjectByName('head_03')};m.userData.headSize=m.userData.head.scale.clone();scene.add(m);monkeys.push(m);spawnMonkey(m)}
+    if(z){zombieMats(body);zombifyObj(body)}
+    m.userData={monkey:true,zombie:z,body,idx:monkeys.length,head:body.getObjectByName('head_03')};m.userData.headSize=m.userData.head.scale.clone();scene.add(m);monkeys.push(m);spawnMonkey(m)}
+  if(respawnAll)monkeys.forEach(spawnMonkey);
+}
+const zCount=()=>Math.min(Qs.monkeys*2,3+wave*2);
+function zombieTargets(){const t=[];if(zombieMode&&!dead)t.push(camera.getWorldPosition(V()));
+  for(const p of others(x=>x.md==='zomb')){const r=remotes.get(p.peer);if(r&&!(p.presence.kd?.[1]>0))t.push(r.head)}return t}
+function zombieAI(m,u,dt,now,i){
+  let best=null,bd=1e9;for(const t of zombieTargets()){const d=Math.hypot(t.x-m.position.x,t.z-m.position.z);if(d<bd){bd=d;best=t}}
+  const speed=Math.min(3,1.1+wave*.15)*(u.hp<3?1.25:1);
+  if(best&&bd>.5){const dx=best.x-m.position.x,dz=best.z-m.position.z;m.position.x+=dx/bd*speed*dt;m.position.z+=dz/bd*speed*dt;m.rotation.y=Math.atan2(dx,dz)}
+  m.position.y=Math.abs(Math.sin(now*5+i))*.08;m.rotation.z=Math.sin(now*3+i)*.1;
+}
+function zombieCheck(){ // one life: a zombie reaching you ends your game (standing high up is safe)
+  if(!zombieMode||dead)return;const h=camera.getWorldPosition(V()),feet=rig.position.y+(drop||0);
+  for(const m of monkeys){const u=m.userData;if(!u.zombie||u.dead>0)continue;
+    if(feet<1.2&&Math.hypot(m.position.x-h.x,m.position.z-h.z)<.7){zombieDeath();return}}
+}
+function zombieDeath(){dead=true;deaths=1;publishKD();sound(110,.8,.7,'sawtooth');buzz(hands.left,1,400);buzz(hands.right,1,400);
+  setTimeout(()=>{if(zombieMode)travel(false)},5000)}
+function startZombies(){
+  travel(true);inGame=false;timeLeft=0;targets.forEach(t=>{if(!t.userData.bar)t.visible=false});
+  zombieMode=true;kills=0;deaths=0;dead=false;setMyMode('zomb');publishKD();
+  if(netHost())makeMonkeys(zCount(),'z');
 }
 function startSandbox(){
   travel(true);inGame=false;sandbox=true;timeLeft=0;targets.forEach(t=>{if(!t.userData.bar)t.visible=false});
@@ -864,6 +906,10 @@ const duelSign=put(sign.clone(),-5.75,2.2,L-1);duelSign.rotation.y=Math.PI/2;
 {const c=document.createElement('canvas');c.width=512;c.height=256;const g=c.getContext('2d');g.fillStyle='#2b170d';g.fillRect(0,0,512,256);g.fillStyle='#e8b654';g.textAlign='center';
  g.font='72px serif';g.fillText('Duel',256,115);g.font='32px serif';g.fillText('Shoot other players',256,190);
  const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;duelSign.material=new THREE.MeshBasicMaterial({map:t})}
+const zombieSign=put(sign.clone(),5.75,3.2,L-1);zombieSign.rotation.y=-Math.PI/2;zombieSign.scale.setScalar(.8);
+{const c=document.createElement('canvas');c.width=512;c.height=256;const g=c.getContext('2d');g.fillStyle='#1c1210';g.fillRect(0,0,512,256);g.fillStyle='#b8242a';g.textAlign='center';
+ g.font='64px serif';g.fillText('Zombies',256,110);g.font='32px serif';g.fillText('One life. Shoot to play.',256,190);
+ const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;zombieSign.material=new THREE.MeshBasicMaterial({map:t})}
 const publishKD=()=>room?.presence({kd:[kills,deaths]});
 function duelSpawn(){const h=camera.position.clone().applyQuaternion(rig.quaternion);
   rig.position.set(-h.x+(Math.random()-.5)*14,-(drop||0),-h.z+(Math.random()-.5)*12);pv.set(0,0,0);hp=100;dead=false}
@@ -889,14 +935,15 @@ function onPlayerHit(from,h){ // you were shot
 function gotKill(){kills++;publishKD();sound(1500,.1,.4,'triangle')}
 function drawDuelBoard(){
   const rows=[['You',kills,deaths]];
-  for(const p of others(x=>x.md==='duel'))rows.push(['P'+p.peer.slice(1,4),p.presence.kd?.[0]??0,p.presence.kd?.[1]??0]);
-  rows.sort((a,b)=>b[1]-a[1]);const key='d'+JSON.stringify(rows)+dead;if(key===shown)return;shown=key;
-  const g=cv.getContext('2d');g.fillStyle='#2b170d';g.fillRect(0,0,512,256);g.fillStyle='#e8b654';g.textAlign='center';g.font='46px Rye, serif';g.fillText('Duel',256,52);
-  g.font='28px serif';rows.slice(0,5).forEach((r,i)=>g.fillText(r[0]+'   '+r[1]+' kills   '+r[2]+' deaths',256,96+i*30));
+  for(const p of others(x=>x.md===(zombieMode?'zomb':'duel')))rows.push(['P'+p.peer.slice(1,4),p.presence.kd?.[0]??0,p.presence.kd?.[1]??0]);
+  rows.sort((a,b)=>b[1]-a[1]);const key='d'+JSON.stringify(rows)+dead+(zombieMode?wave:'');if(key===shown)return;shown=key;
+  const g=cv.getContext('2d');g.fillStyle='#2b170d';g.fillRect(0,0,512,256);g.fillStyle='#e8b654';g.textAlign='center';g.font='46px Rye, serif';g.fillText(zombieMode?'Zombies - Wave '+wave:'Duel',256,52);
+  g.font='28px serif';rows.slice(0,5).forEach((r,i)=>g.fillText(zombieMode?r[0]+'   '+r[1]+' kills'+(r[2]?'   (dead)':''):r[0]+'   '+r[1]+' kills   '+r[2]+' deaths',256,96+i*30));
   g.font='20px serif';g.fillText('Shoot this board to leave',256,244);tex.needsUpdate=true;
 }
 function onNetEvent({k,d}){
-  if(k==='M'){if(netHost()||!sandbox)return;makeMonkeys(d[0]);for(let i=0;i<d[0];i++)if(monkeys[i])monkeys[i].userData.net=[d[1+3*i],d[2+3*i],d[3+3*i]]}
+  if(k==='M'){if(netHost()||!(sandbox||zombieMode))return;makeMonkeys(d[0],d[1]?'z':'g');if(d[2]!==wave){wave=d[2];if(d[1])monkeys.forEach(spawnMonkey)}
+    for(let i=0;i<d[0];i++)if(monkeys[i])monkeys[i].userData.net=[d[3+3*i],d[4+3*i],d[5+3*i]]}
   else if(k==='H'){const m=monkeys[d[0]];if(m)fxHit(m,V(d[1],d[2],d[3]),d[4])}
   else if(k==='W'){const p=panes[d[0]];if(p)breakPane(p)}
   else if(k==='B'){const t=barBottles[d[0]];if(t&&t.visible){t.visible=false;t.userData.back=4+Math.random()*4;SFX.smash();shards(t.position)}}
@@ -904,12 +951,14 @@ function onNetEvent({k,d}){
 function netTick(dt){
   if(duel&&!dead&&hp<100&&performance.now()-lastHurt>5000)hp=Math.min(100,hp+dt*10);
   if(dead){flash.material.opacity=.6;flash.visible=true}
-  if(!room)return;
-  const anySand=sandbox||others(p=>p.md==='sand').length>0;
+  const anyZomb=zombieMode||others(p=>p.md==='zomb').length>0,anySand=sandbox||others(p=>p.md==='sand').length>0;
+  zombieCheck();
   if(!netHost())return;
-  if(anySand&&!monkeys.length)makeMonkeys(Qs.monkeys);
-  if(!anySand&&monkeys.length){monkeys.forEach(cleanRag);monkeys.forEach(m=>scene.remove(m));monkeys.length=0}
-  if(monkeys.length&&(mT-=dt)<0){mT=.1;emit('M',[monkeys.length,...monkeys.flatMap(m=>[+m.position.x.toFixed(2),+m.position.z.toFixed(2),+m.rotation.y.toFixed(2)])])}
+  if(!anyZomb&&!anySand){if(monkeys.length)clearMonkeys();return}
+  const z=anyZomb;
+  if(!monkeys.length||!!monkeys[0].userData.zombie!==z)makeMonkeys(z?zCount():Qs.monkeys,z?'z':'g');
+  if(z&&monkeys.every(m=>m.userData.dead>0)){if((waveT+=dt)>3){waveT=0;wave++;makeMonkeys(zCount(),'z',true)}}else waveT=0; // next wave
+  if(room&&monkeys.length&&(mT-=dt)<0){mT=.1;emit('M',[monkeys.length,z?1:0,wave,...monkeys.flatMap(m=>[+m.position.x.toFixed(2),+m.position.z.toFixed(2),+m.rotation.y.toFixed(2)])])}
 }
 
 /* ---------- loop ---------- */
@@ -952,7 +1001,7 @@ function frame(){
   for(const t of targets){const u=t.userData;
     if(!t.visible&&(!sandbox||u.bar)&&(u.back-=dt)<0){t.visible=true;u.t=0}
     if(u.pop){u.t=(u.t+dt)%8;const up=u.t<6;u.pop.rotation.x+=((up?0:-1.5)-u.pop.rotation.x)*.15}}
-  duel?drawDuelBoard():drawBoard();
+  duel||zombieMode?drawDuelBoard():drawBoard();
 }
 renderer.setAnimationLoop(()=>{try{frame()}catch(e){report(e)}renderer.render(scene,camera)});
 </script></body></html>
