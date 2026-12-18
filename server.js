@@ -21,7 +21,7 @@ const server = http.createServer((req, res) => {
 
 /* ---- minimal WebSocket relay ---- */
 const peers = new Map();
-let nextId = 1;
+let nextId = 1, hostId = null; // the host runs the shared gorillas
 function frame(str) {
   const b = Buffer.from(str), n = b.length;
   let h;
@@ -41,11 +41,16 @@ server.on('upgrade', (req, socket) => {
   const accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
   socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
   const id = 'p' + (nextId++).toString(36) + Math.random().toString(36).slice(2, 6);
-  const me = { id, socket, presence: {}, buf: Buffer.alloc(0), win: 0, msgs: 0 };
+  const me = { id, socket, presence: {}, buf: Buffer.alloc(0), win: 0, msgs: 0, sigs: 0, evs: 0 };
   peers.set(id, me);
-  send(me, { t: 'hello', id, peers: [...peers.values()].filter(p => p !== me).map(p => ({ id: p.id, presence: p.presence })) });
+  if (!hostId || !peers.has(hostId)) hostId = id;
+  send(me, { t: 'hello', id, host: hostId, peers: [...peers.values()].filter(p => p !== me).map(p => ({ id: p.id, presence: p.presence })) });
   socket.on('data', d => { me.buf = Buffer.concat([me.buf, d]); parse(me); });
-  const bye = () => { if (peers.delete(id)) broadcast({ t: 'leave', id }, null); };
+  const bye = () => {
+    if (!peers.delete(id)) return;
+    broadcast({ t: 'leave', id }, null);
+    if (hostId === id) { hostId = [...peers.keys()][0] || null; broadcast({ t: 'host', id: hostId }, null); }
+  };
   socket.on('close', bye); socket.on('error', bye);
 });
 function parse(me) {
@@ -69,12 +74,17 @@ function parse(me) {
 }
 function handle(me, txt) {
   const now = Date.now();
-  if (now - me.win > 1000) { me.win = now; me.msgs = 0; me.sigs = 0; }
+  if (now - me.win > 1000) { me.win = now; me.msgs = 0; me.sigs = 0; me.evs = 0; }
   let m;
   try { m = JSON.parse(txt); } catch { return; }
   if (m.t === 's') { // voice set-up messages go to one player only
     const to = peers.get(m.to);
     if (to && m.data && ++me.sigs <= 200) send(to, { t: 's', from: me.id, data: m.data });
+    return;
+  }
+  if (m.t === 'e') { // game events (hits, broken glass...) go to everyone else
+    if (++me.evs <= 60 && typeof m.k === 'string' && m.k.length < 8 && JSON.stringify(m.d === undefined ? 0 : m.d).length < 2048)
+      broadcast({ t: 'e', from: me.id, k: m.k, d: m.d }, me);
     return;
   }
   if (++me.msgs > 40) return; // at most 40 movement messages a second per player
