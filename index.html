@@ -82,13 +82,18 @@ for(const [x,z] of [[-8,8],[8,8],[8,-9],[-14,-12],[15,11]]){
 
 /* ---------- audio and haptics ---------- */
 let ac,noise;
-function initAudio(){if(!ac){ac=new AudioContext();noise=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);noise.getChannelData(0).forEach((_,i,a)=>a[i]=Math.random()*2-1)}ac.resume()}
+function initAudio(){if(!ac){ac=new AudioContext();loadSfx();noise=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);noise.getChannelData(0).forEach((_,i,a)=>a[i]=Math.random()*2-1)}ac.resume()}
 function sound(freq,dur,vol,type,delay=0){if(!ac)return;const t=ac.currentTime+delay,g=ac.createGain();
   g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);g.connect(ac.destination);let s;
   if(type==='noise'){s=ac.createBufferSource();s.buffer=noise;const f=ac.createBiquadFilter();f.type='lowpass';f.frequency.value=freq;s.connect(f).connect(g)}
   else{s=ac.createOscillator();s.type=type;s.frequency.setValueAtTime(freq,t);if(freq<300)s.frequency.exponentialRampToValueAtTime(40,t+dur);s.connect(g)}
   s.start(t);s.stop(t+dur)}
-const SFX={shot(){sound(2500,.35,.9,'noise');sound(150,.25,.8,'sine')},dry(){sound(5000,.03,.3,'noise')},
+const SFX_FILES={revolver:'./revolver_shot.mp3',shotgun:'./shotgun_shot.mp3'}; // swap these two names to swap the sounds
+const sfxBuf={};
+function loadSfx(){for(const k in SFX_FILES)fetch(SFX_FILES[k]).then(r=>r.arrayBuffer()).then(b=>ac.decodeAudioData(b)).then(d=>sfxBuf[k]=d).catch(()=>{})}
+function playSfx(k,vol=1){const b=sfxBuf[k];if(!b||!ac)return false;const s=ac.createBufferSource(),g=ac.createGain();
+  s.buffer=b;s.playbackRate.value=.97+Math.random()*.06;g.gain.value=vol;s.connect(g).connect(ac.destination);s.start();return true}
+const SFX={shot(){if(playSfx('revolver',.9))return;sound(2500,.35,.9,'noise');sound(150,.25,.8,'sine')},dry(){sound(5000,.03,.3,'noise')},
   latch(){sound(4000,.04,.5,'noise');sound(1400,.08,.15,'square',.05)},lock(){sound(7000,.05,.7,'noise');sound(2200,.07,.2,'square',.02)},
   clink(){for(let i=0;i<4;i++)sound(2600+Math.random()*1800,.12,.12,'triangle',.25+i*.07)},smash(){sound(9000,.25,.5,'noise');sound(3100,.15,.2,'triangle')}};
 
@@ -166,11 +171,11 @@ function shoot(){
   if(dead)return;
   const sg=weapon==='shotgun',h=hands.right,r=!open&&(sg?sgShells.find(x=>x.state==='live'):rounds.find(x=>x.userData.state==='live'));
   if(!r){SFX.dry();buzz(h,.2,20);return}
-  if(sg){r.state='spent';sgPaint();sound(1300,.5,1,'noise');sound(80,.35,1,'sine');buzz(h,1,170)}
+  if(sg){r.state='spent';sgPaint();if(!playSfx('shotgun',1)){sound(1300,.5,1,'noise');sound(80,.35,1,'sine')}buzz(h,1,170)}
   else{r.userData.state='spent';paint();SFX.shot();buzz(h,1,90)}
   recoil.updateWorldMatrix(true,false);
   const from=recoil.localToWorld(sg?sgMuzzle.clone().multiplyScalar(1/cfg.scale):muzzle.clone()),dir=V(0,0,-1).applyQuaternion(recoil.getWorldQuaternion(Q()));
-  kick=sg?1.6:1;if(room)room.presence({sn:++shotN,so:r3(from.toArray()),sd:r3(dir.toArray())}).catch(()=>{});
+  kick=sg?1.6:1;if(room)room.presence({sn:++shotN,so:r3(from.toArray()),sd:r3(dir.toArray()),sw:sg?1:0}).catch(()=>{});
   if(sg){pelletMode=true;for(let i=0;i<8;i++)rayShot(from,dir.clone().add(V((Math.random()-.5)*.16,(Math.random()-.5)*.16,(Math.random()-.5)*.16)).normalize());pelletMode=false}
   else rayShot(from,dir);
 }
@@ -787,10 +792,10 @@ function newRemote(peer){
   return{av,gun,al,wp:null,tag,head:V(),hq:Q(),hands:{left:{pos:V(),quat:Q()},right:{pos:V(),quat:Q()}},fresh:true,sn:peer.presence.sn,tgt:null}
 }
 function dropRemote(r){r.mug?.removeFromParent();r.av.group.removeFromParent();r.gun.removeFromParent();r.tag.removeFromParent()}
-function remoteShot(o,d){
+function remoteShot(o,d,sw){
   const a=V(...o),dist=a.distanceTo(camera.getWorldPosition(V()));
   const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([a,a.clone().addScaledVector(V(...d),40)]),new THREE.LineBasicMaterial({color:0xfff2a0}));
-  scene.add(line);effects.push({o:line,life:.08});if(dist<60)sound(2500,.35,Math.min(.6,3/(1+dist)),'noise');
+  scene.add(line);effects.push({o:line,life:.08});if(dist<60){const v=Math.min(.7,3/(1+dist));if(!playSfx(sw?'shotgun':'revolver',v))sound(2500,.35,v,'noise')}
 }
 function applyPeers(){
   if(!room)return;const seen=new Set();
@@ -798,7 +803,7 @@ function applyPeers(){
     if(p.isMe||p.kind!=='viewer'||!p.presence?.p)continue;seen.add(p.peer);
     let r=remotes.get(p.peer);if(!r){r=newRemote(p);if(!r)continue;remotes.set(p.peer,r)}
     const d=p.presence;r.tgt=d;
-    if(d.sn!==undefined&&d.sn!==r.sn&&d.so&&d.sd)remoteShot(d.so,d.sd);r.sn=d.sn}
+    if(d.sn!==undefined&&d.sn!==r.sn&&d.so&&d.sd)remoteShot(d.so,d.sd,d.sw);r.sn=d.sn}
   for(const [id,r] of remotes)if(!seen.has(id)){dropRemote(r);remotes.delete(id)}
   syncVoice();
 }
@@ -1126,7 +1131,7 @@ function report(e){console.error(e);if(String(e)!==lastErr){lastErr=String(e);co
 function frame(){
   const dt=Math.min(clock.getDelta(),.033)||.011;
   if(renderer.xr.isPresenting){
-    if(drop===null&&++frames>20){drop=Math.max(0,camera.position.y-.8);travel(false)}
+    if(drop===null&&++frames>20){drop=Math.max(0,camera.position.y-.65);travel(false)}
     updateWindows(dt);updateDoors(dt);locomote(dt);updateBody();updateBar();updateRemotes(dt);sendPose(dt);updateVoice();netTick(dt);updateWallet(dt);updateShop();
     const right=hands.right,left=hands.left,pad=right?.src?.gamepad;
     if(pad){
