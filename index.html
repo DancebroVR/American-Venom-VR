@@ -633,7 +633,7 @@ const sandSign=put(sign.clone(),4.35,1.1,L-5.74);sandSign.scale.setScalar(.8);
 g.font='64px serif';g.fillText('Sandbox',256,115);g.font='34px serif';g.fillText('Shoot to mess around',256,190);
 const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;sandSign.material=new THREE.MeshBasicMaterial({map:t})}
 const roam=()=>V((Math.random()-.5)*14,0,(Math.random()-.5)*12);
-function spawnMonkey(m){cleanRag(m);const u=m.userData;u.hp=3;u.dead=0;u.goal=roam();if(u.zombie){const a=Math.random()*6.283,r=18+Math.random()*8;m.position.set(Math.cos(a)*r,0,Math.sin(a)*r)}else m.position.copy(roam());m.rotation.set(0,0,0);u.head.scale.copy(u.headSize)}
+function spawnMonkey(m){cleanRag(m);const u=m.userData;u.still=false;u.hp=3;u.dead=0;u.goal=roam();if(u.zombie){const a=Math.random()*6.283,r=18+Math.random()*8;m.position.set(Math.cos(a)*r,0,Math.sin(a)*r)}else m.position.copy(roam());m.rotation.set(0,0,0);u.head.scale.copy(u.headSize)}
 function endSandbox(){sandbox=false;if(room&&netHost()&&others(p=>p.md==='sand'||p.md==='zomb').length)return; // others are still playing
   monkeys.forEach(cleanRag);monkeys.forEach(m=>scene.remove(m));monkeys.length=0}
 function gib(p,color,n){for(let i=0,c=Math.ceil(n*Qs.particles*(pelletMode?.25:1));i<c;i++){const s=.02+Math.random()*.045,c=put(box(s,s,s,color),p.x,p.y,p.z);fling(c,V().randomDirection().multiplyScalar(2.5).add(V(0,1.5,0)),2.5)}}
@@ -655,7 +655,7 @@ function shootMonkey(m,point){
   const act=decideHit(m,point);fxHit(m,point,act);if(m.userData.zombie&&zombieMode&&(act==='kill'||act==='head')){kills++;publishKD()}
   emit('H',[m.userData.idx,...r3(point.toArray()),act]);
 }
-function updateMonkeys(dt,now){
+function updateMonkeysCore(dt,now){
   for(const [i,m] of monkeys.entries()){const u=m.userData;
     for(const d of u.debris)stepBody(d,dt);
     if(u.rag){stepRag(u.rag,dt);u.dead-=dt;if(u.zombie)u.dead=Math.max(u.dead,.01);else if(u.dead<=0)spawnMonkey(m);continue}
@@ -898,7 +898,10 @@ function makeMonkeys(n,kind='g',respawnAll=false){
   while(monkeys.length>n){const m=monkeys.pop();cleanRag(m);scene.remove(m)}
   while(monkeys.length<n){const m=new THREE.Group(),body=SK.clone(template.model),k=1.1/template.H;body.scale.setScalar(k);body.position.y=-template.min*k;m.add(body);
     if(z){zombieMats(body);zombifyObj(body)}
-    m.userData={monkey:true,zombie:z,body,idx:monkeys.length,head:body.getObjectByName('head_03')};m.userData.headSize=m.userData.head.scale.clone();scene.add(m);monkeys.push(m);spawnMonkey(m)}
+    m.userData={monkey:true,zombie:z,body,idx:monkeys.length,head:body.getObjectByName('head_03')};m.userData.headSize=m.userData.head.scale.clone();
+    {const bones=['upperarm_L_07','lowerarm_L_08','upperarm_R_020','lowerarm_R_021','spine_01','neck_02','hand_L_09','hand_R_022'].map(n=>body.getObjectByName(n));
+     if(bones.every(Boolean))m.userData.anim={bones,rest:bones.map(b=>b.quaternion.clone())}}
+    scene.add(m);monkeys.push(m);spawnMonkey(m)}
   if(respawnAll)monkeys.forEach(spawnMonkey);
 }
 const zCount=()=>Math.min(Qs.monkeys*2,3+wave*2);
@@ -906,7 +909,7 @@ function zombieTargets(){const t=[];if(zombieMode&&!dead)t.push(camera.getWorldP
   for(const p of others(x=>x.md==='zomb')){const r=remotes.get(p.peer);if(r&&!(p.presence.kd?.[1]>0))t.push(r.head)}return t}
 function zombieAI(m,u,dt,now,i){
   let best=null,bd=1e9;for(const t of zombieTargets()){const d=Math.hypot(t.x-m.position.x,t.z-m.position.z);if(d<bd){bd=d;best=t}}
-  const speed=Math.min(3,1.1+wave*.15)*(u.hp<3?1.25:1);
+  const speed=Math.min(3,1.1+wave*.15)*(u.hp<3?1.25:1)*(.65+.5*Math.max(0,Math.sin(now*2.2+i*2))); // lurching
   if(best&&bd>.5){const dx=best.x-m.position.x,dz=best.z-m.position.z;m.position.x+=dx/bd*speed*dt;m.position.z+=dz/bd*speed*dt;m.rotation.y=Math.atan2(dx,dz)}
   m.position.y=Math.abs(Math.sin(now*5+i))*.08;m.rotation.z=Math.sin(now*3+i)*.1;
 }
@@ -1085,6 +1088,36 @@ function updateShop(){
 }
 drawWallet();drawShop();
 equip(wallet.owned.includes(wallet.equipped)?wallet.equipped:'peacemaker');
+
+/* ---------- walking animation (arms, spine and head; the model has no legs) ---------- */
+function rotBone(b,axis,ang){
+  const R=Q().setFromAxisAngle(axis,ang),pq=b.parent.getWorldQuaternion(Q());
+  b.quaternion.premultiply(pq.clone().invert().multiply(R).multiply(pq));b.updateWorldMatrix(false,true);
+}
+function swingBone(b,child,ang,fwd){ // swing a limb toward (+) or away from (-) the direction the gorilla faces
+  const d=child.getWorldPosition(V()).sub(b.getWorldPosition(V())).normalize(),axis=d.clone().cross(fwd);
+  if(axis.lengthSq()<1e-4)return;rotBone(b,axis.normalize(),ang);
+}
+function animateMonkey(m,u,dt,now,i){
+  const A=u.anim;if(!A||u.tornObj||u.rag)return;
+  if(u.dead>0){if(!u.still){A.bones.forEach((b,k)=>b.quaternion.copy(A.rest[k]));u.still=true}return}
+  u.still=false;
+  const mv=u.px===undefined?0:Math.hypot(m.position.x-u.px,m.position.z-u.pz)/Math.max(dt,.001);u.px=m.position.x;u.pz=m.position.z;
+  u.mv=(u.mv||0)+(mv-(u.mv||0))*Math.min(1,dt*6); // smoothed speed
+  A.bones.forEach((b,k)=>b.quaternion.copy(A.rest[k]));m.updateWorldMatrix(true,true);
+  const [uL,lL,uR,lR,spine,neck,hL,hR]=A.bones,fwd=V(0,0,1).applyQuaternion(m.getWorldQuaternion(Q())),side=V(0,1,0).cross(fwd);
+  if(u.zombie){ // arms out in front, lurching and swaying, head lolling
+    const ph=now*3.2+i*1.7,sw=Math.sin(ph)*.18;
+    rotBone(spine,side,.25+.08*Math.sin(ph*.5)); // lean forward
+    rotBone(neck,fwd,.25*Math.sin(ph*.5));
+    swingBone(uL,lL,1.25+sw,fwd);swingBone(lL,hL,.35-sw,fwd);swingBone(uR,lR,1.25-sw,fwd);swingBone(lR,hR,.35+sw,fwd);
+  }else{ // gorilla: arms swing as it walks, a gentle breathing sway when it stands
+    const k=Math.min(1,u.mv/.7),ph=now*(4+u.mv*1.5)+i*1.7,sw=Math.sin(ph)*.75*k+Math.sin(now*1.5+i)*.05;
+    rotBone(spine,fwd,.07*Math.sin(ph)*k);
+    swingBone(uL,lL,sw,fwd);swingBone(lL,hL,.25*k*(1+Math.sin(ph+1.2)),fwd);swingBone(uR,lR,-sw,fwd);swingBone(lR,hR,.25*k*(1-Math.sin(ph+1.2)),fwd);
+  }
+}
+function updateMonkeys(dt,now){updateMonkeysCore(dt,now);monkeys.forEach((m,i)=>animateMonkey(m,m.userData,dt,now,i))}
 
 /* ---------- loop ---------- */
 let turned=false,bDown=false;const lastQ=Q(),clock=new THREE.Clock();
