@@ -214,8 +214,9 @@ const pouch=new THREE.Group();pouch.add(box(.13,.11,.07,0x6b3f1f));put(box(.14,.
 function housing(){const g=new THREE.Group(),a=cyl(.027,.035,0x111111,.4),k=cyl(.012,.03,0x111111,.4);a.rotation.x=k.rotation.x=Math.PI/2;k.position.z=.032;g.add(a,k);return g}
 function grab(h){
   if(!held&&mug&&h.grip.getWorldPosition(V()).distanceTo(mug.getWorldPosition(V()))<.25){h.grip.add(mug);mug.position.set(0,-.05,-.03);mugHeld=true;return}
-  if(held||h.grip.getWorldPosition(V()).distanceTo(pouch.getWorldPosition(V()))>.22)return;
-  if(weapon==='shotgun'){const o=new THREE.Group();o.add(shellProto?shellProto.clone(true):cyl(.009,.07,0xb02020,.2));put(o,0,0,-.05,h.grip);held={o,full:false,shell:true};buzz(h,.4,30);return}
+  if(held||h.grip.getWorldPosition(V()).distanceTo(pouch.getWorldPosition(V()))>.3)return;
+  if(weapon==='shotgun'){const o=new THREE.Group();for(const x of [-.012,.012]){const sh=shellProto?shellProto.clone(true):cyl(.009,.07,0xb02020,.2);sh.position.x=x;o.add(sh)} // two shells at once
+    put(o,0,0,-.05,h.grip);held={o,full:false,shell:true};buzz(h,.4,30);return}
   const o=new THREE.Group();o.add(loaderModel.clone());
   o.userData.extra=[...Array(6)].map((_,i)=>{const a=i*Math.PI/3;return put(cartridge(),Math.cos(a)*.017,Math.sin(a)*.017,-.025,o)});
   put(o,0,0,-.05,h.grip);held={o,full:true};buzz(h,.4,30);
@@ -1041,6 +1042,13 @@ function sgEject(){
     fling(c,V((Math.random()-.5)*.4,-.3,(Math.random()-.5)*.4));x.state='empty'}
   sgPaint();SFX.clink();buzz(hands.right,.6,80);
 }
+function sgNear(o){const p=o.getWorldPosition(V());return p.distanceTo(sgBody.localToWorld(sgBreech.clone()))<.25||p.distanceTo(sgBody.localToWorld(V(0,0,-.1)))<.25}
+function sgReload(){ // touch the shells to the gun: it opens, drops spent shells, loads both and closes
+  if(!sgShells.some(x=>x.state!=='live'))return false;
+  if(!open)sgOpen();
+  sgEject();let n=0;for(const x of sgShells)if(x.state==='empty'){x.state='live';n++}
+  sgPaint();SFX.lock();setTimeout(()=>{if(weapon==='shotgun'&&open)sgClose()},450);return n>0;
+}
 function sgLoad(){const i=sgShells.findIndex(x=>x.state==='empty');if(i<0)return false;sgShells[i].state='live';sgPaint();return true}
 function equip(w){
   weapon=w;wallet.equipped=w;saveWallet();
@@ -1107,7 +1115,7 @@ function frame(){
     pouch.position.set(camera.position.x,camera.position.y*.55,camera.position.z).addScaledVector(side,.2).addScaledVector(f,.08);
     pouch.rotation.y=Math.atan2(-f.x,-f.z);
     if(held?.full&&open&&left&&held.o.getWorldPosition(V()).distanceTo(cylOpen.getWorldPosition(V()))<.14)loadRounds();
-    if(held?.shell&&open&&weapon==='shotgun'&&held.o.getWorldPosition(V()).distanceTo(sgBody.localToWorld(sgBreech.clone()))<.14&&sgLoad()){held.o.removeFromParent();held=null;SFX.lock();buzz(hands.right,1,70);buzz(hands.left,1,70)}
+    if(held?.shell&&weapon==='shotgun'&&sgNear(held.o)&&sgReload()){held.o.removeFromParent();held=null;buzz(hands.right,1,70);buzz(hands.left,1,70)}
     if(inGame){timeLeft-=dt;best=Math.max(best,score)}
   }
   kick=Math.max(0,kick-dt*7);recoil.position.z=kick*.035;recoil.rotation.x=kick*.35;
